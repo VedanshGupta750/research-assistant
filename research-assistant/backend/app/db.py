@@ -179,6 +179,16 @@ class GapEvidence(Base):
     note = Column(Text)
 
 
+class GapRun(Base):
+    """The full response of one gap-detection run, so results survive page changes and feed proposals."""
+    __tablename__ = "gap_runs"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True)
+    run_id = Column(String(40), unique=True, index=True)
+    payload = Column(Text)  # JSON
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 def init_db():
     Base.metadata.create_all(engine)
 

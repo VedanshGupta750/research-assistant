@@ -71,6 +71,8 @@
     "MAE": ["mae", "mean absolute error"],
     "MCC": ["mcc", "matthews correlation"],
     "BLEU": ["bleu"],
-    "ROUGE": ["rouge"]
+    "ROUGE": ["rouge"],
+    "Dice": ["dice", "dice coefficient", "dice score", "dice similarity coefficient", "dsc"],
+    "IoU": ["iou", "miou", "mean iou", "intersection over union", "intersection-over-union", "jaccard", "jaccard index"]
   }
 }

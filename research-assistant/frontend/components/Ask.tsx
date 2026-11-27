@@ -95,7 +95,7 @@ export default function Ask({ selected, papers, setSelected, onLibrary }: AskPro
 
   function openCitation(citation: any) {
     if (!citations.includes(citation)) return;
-    const quotes = (answer?.claims || []).flatMap((claim: any) => claim.supporting_quotes || []).filter((quote: any) => quote.marker === citation.marker);
+    const quotes = [...(answer?.claims || []), ...(answer?.explanation?.claims || [])].flatMap((claim: any) => claim.supporting_quotes || []).filter((quote: any) => quote.marker === citation.marker);
     setActiveSource({ chunk_id: citation.chunk_id, marker: citation.marker, quotes });
   }
 
@@ -156,11 +156,18 @@ export default function Ask({ selected, papers, setSelected, onLibrary }: AskPro
 
       {route && <div className="ask-route-note"><SlidersHorizontal size={15} /><span>Routed to <strong>{ROUTE_NAMES[route.route] || route.route}</strong></span>{route.steps?.length > 0 && <details><summary>View steps</summary><ol>{route.steps.map((step: string, i: number) => <li key={i}>{step}</li>)}</ol></details>}</div>}
       {answer && <article className="ask-answer" aria-live="polite">
-        <div className="ask-answer-heading"><h2>Answer</h2>{answer.mode !== "refusal" && !answer.unverified && <span className="ask-checked"><CheckCircle size={18} weight="fill" />Source support checked</span>}</div>
+        <div className="ask-answer-heading"><h2>{answer.mode === "rag" ? "Answer from your papers" : "Answer"}</h2>{answer.mode !== "refusal" && !answer.unverified && <span className="ask-checked"><CheckCircle size={18} weight="fill" />{answer.mode === "rag" ? "Quoted from the sources" : "Source support checked"}</span>}</div>
+        {answer.mode === "rag" && <p className="ask-check-note">The most relevant sentences from your papers, found by retrieval-augmented search. Open a citation to see each one highlighted in its passage.</p>}
         <div className="ask-answer-copy">{answer.claims?.length ? answer.claims.map((claim: any, i: number) => <p key={i} className={!claim.verified ? "ask-unverified" : ""}><InlineAnswer text={String(claim.text || "").replace(/^\s*[-*]\s+/, "")} citations={citations} onSource={openCitation} /></p>) : <p>{answer.answer}</p>}</div>
-        <p className="ask-answer-footnote"><CheckCircle size={14} />{answer.mode === "refusal" ? "No supporting passages were found for this question. Try a more specific question or select other papers." : answer.unverified ? "Some displayed claims could not be verified. Check their sources before use." : "Checked against cited passages. Open a source to inspect the evidence."}</p>
+        {answer.mode === "refusal" && <p className="ask-answer-footnote"><CheckCircle size={14} />No supporting passages were found for this question. Try a more specific question or select other papers.</p>}
+        {answer.mode !== "rag" && answer.mode !== "refusal" && <p className="ask-answer-footnote"><CheckCircle size={14} />{answer.unverified ? "Some displayed claims could not be verified. Check their sources before use." : "Checked against cited passages. Open a source to inspect the evidence."}</p>}
         {!!answer.omitted_unverified_claims && <p className="ask-check-note">{answer.omitted_unverified_claims} draft claim{answer.omitted_unverified_claims === 1 ? " was" : "s were"} withheld because source support could not be verified.</p>}
-        {answer.mode === "extractive" && <p className="ask-check-note">Showing excerpts from the papers.</p>}
+        {answer.explanation && answer.mode !== "refusal" && answer.explanation.status !== "skipped" && <section className="ask-explanation" aria-label="AI explanation">
+          <div className="ask-answer-heading"><h3>Explanation</h3>{(answer.explanation.status === "verified" || answer.explanation.status === "partly_verified") && <span className="ask-checked"><CheckCircle size={16} weight="fill" />{answer.explanation.status === "verified" ? "Every point checked against the sources" : "Checked points only"}</span>}</div>
+          {answer.explanation.claims?.length > 0 && <ul className="ask-explanation-list">{answer.explanation.claims.map((claim: any, i: number) => <li key={i}><InlineAnswer text={String(claim.text || "").replace(/^\s*[-*]\s+/, "")} citations={citations} onSource={openCitation} /></li>)}</ul>}
+          {answer.explanation.notice && <p className="ask-check-note">{answer.explanation.notice}</p>}
+          {answer.explanation.claims?.length > 0 && <p className="ask-answer-footnote"><CheckCircle size={14} />Written by the AI model from the cited passages only; each point was verified against them.</p>}
+        </section>}
         {!!citations.length && <section className="ask-sources" aria-label="Answer sources"><div className="ask-source-heading"><h3>Sources</h3><span>{citations.length} passage{citations.length === 1 ? "" : "s"} · {submittedScope}</span></div>
           {citations.map((citation) => <button key={citation.marker} className={`ask-source-item ${activeSource?.marker === citation.marker ? "ask-source-item--active" : ""}`} onClick={() => openCitation(citation)} aria-pressed={activeSource?.marker === citation.marker}><span className="ask-source-number">[{citation.marker}]</span><span className="ask-source-details"><strong>{citation.paper_title}</strong><span>{papers.find((paper) => paper.id === citation.paper_id)?.year || "No date"}<i>·</i>{citation.section || "Source text"}<i>·</i>{citation.page ? `Page ${citation.page}` : "Page unavailable"}</span></span><CaretRight size={19} /></button>)}
         </section>}

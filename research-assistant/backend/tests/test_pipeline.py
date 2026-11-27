@@ -94,7 +94,7 @@ def test_normalized_problem_aliases_do_not_duplicate_paper_topics(client, monkey
     canonical = Problem(name="canonical normalization test")
     try:
         db.add_all([paper, canonical]); db.commit()
-        monkeypatch.setattr(extraction, "resolve_problem", lambda _db, _label: canonical)
+        monkeypatch.setattr(extraction, "resolve_problem", lambda _db, _label, _paper=None: canonical)
         extraction._persist(db, paper, {}, [], [], ["alias one", "alias two"], [])
         assert db.query(PaperProblem).filter_by(paper_id=paper.id, problem_id=canonical.id).count() == 1
         topic = db.query(Topic).filter_by(label=canonical.name).one()

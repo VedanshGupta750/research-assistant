@@ -2,6 +2,7 @@
 import logging
 import re
 import time
+import unicodedata
 from datetime import datetime
 
 from sqlalchemy.orm import Session
@@ -13,6 +14,17 @@ from .pdf_processing import PDFError, process_pdf
 from .vectorstore import get_store
 
 log = logging.getLogger("ingest")
+
+
+def _strip_nul(value):
+    """Some PDFs (e.g. arXiv UNet++) carry NUL bytes in their text layer; PostgreSQL rejects them in text columns."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_strip_nul(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _strip_nul(v) for k, v in value.items()}
+    return value
 
 
 def _norm(s: str) -> str:
@@ -27,10 +39,11 @@ def ingest_paper(paper_id: int):
         if not paper or not paper.file_path:
             return
         t0 = time.time()
-        data = process_pdf(paper.file_path)
+        data = _strip_nul(process_pdf(paper.file_path))
         t_parse = time.time()
         meta = data["meta"]
-        paper.title = paper.title or meta.get("title") or paper.filename
+        # NFKC: PDF text often carries ligatures ("ﬁ") that break search, matching and citation lookup.
+        paper.title = paper.title or unicodedata.normalize("NFKC", meta.get("title") or "").strip() or paper.filename
         paper.year = paper.year or meta.get("year")
         paper.doi = paper.doi or meta.get("doi")
         paper.venue = paper.venue or meta.get("venue")

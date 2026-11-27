@@ -35,6 +35,8 @@ class Settings:
     LLM_PROVIDER = os.getenv("LLM_PROVIDER", "none").lower()
     LLM_MODEL = os.getenv("LLM_MODEL", "")
     LLM_VERIFIER_MODEL = os.getenv("LLM_VERIFIER_MODEL", "")  # blank uses the generation model
+    # Comma-separated models to try when one is out of quota; blank = the generation and verifier models.
+    LLM_FALLBACK_MODELS = os.getenv("LLM_FALLBACK_MODELS", "")
     ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
     OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")  # also Ollama/Groq/etc.

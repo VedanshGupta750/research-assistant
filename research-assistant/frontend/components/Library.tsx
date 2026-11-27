@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUpRight, CloudArrowUp, FilePdf, MagnifyingGlass, Trash, X } from "@phosphor-icons/react";
-import { api } from "@/lib/api";
+import { ArrowClockwise, ArrowDown, ArrowUpRight, CloudArrowUp, DownloadSimple, FilePdf, MagnifyingGlass, Trash, X } from "@phosphor-icons/react";
+import { api, apiText, saveText } from "@/lib/api";
 import "./Library.css";
 
 type Paper = { id: number; title: string; authors?: string[]; year?: number | null; status: string; error?: string };
-type LibraryProps = { papers: Paper[]; reload: () => void | Promise<void>; selected: number[]; setSelected: (ids: number[]) => void };
+type LibraryProps = { papers: Paper[]; reload: () => void | Promise<void>; selected: number[]; setSelected: (ids: number[]) => void; onOpenPaper?: (id: number) => void };
 const statusLabels: Record<string, string> = { ready: "Ready", processing: "Processing", failed: "Failed", metadata_only: "Abstract only" };
 
-export default function Library({ papers, reload, selected, setSelected }: LibraryProps) {
+export default function Library({ papers, reload, selected, setSelected, onOpenPaper }: LibraryProps) {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
@@ -21,6 +21,7 @@ export default function Library({ papers, reload, selected, setSelected }: Libra
   const [uploading, setUploading] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
+  const [retrying, setRetrying] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
@@ -89,6 +90,16 @@ export default function Library({ papers, reload, selected, setSelected }: Libra
       if (mounted.current) setMsg("Paper deleted.");
     } catch (error: any) { if (mounted.current) setErr(error.message); } finally { if (mounted.current) setDeleting(null); }
   }
+  async function retry(id: number) {
+    setErr(""); setRetrying(id);
+    try { await api(`/papers/${id}/retry`, { method: "POST" }); if (mounted.current) setMsg("Processing restarted."); await reload(); }
+    catch (error: any) { if (mounted.current) setErr(error.message); } finally { if (mounted.current) setRetrying(null); }
+  }
+  async function exportBibtex() {
+    setErr("");
+    try { saveText(await apiText("/export/bibtex"), "library.bib", "application/x-bibtex"); }
+    catch (error: any) { if (mounted.current) setErr(error.message); }
+  }
   const toggle = (id: number) => setSelected(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
 
   return (
@@ -134,12 +145,12 @@ export default function Library({ papers, reload, selected, setSelected }: Libra
             <th scope="col">Paper</th><th scope="col" className="library-year-cell">Year</th><th scope="col">Status</th><th scope="col" className="library-action-cell"><span className="library-sr-only">Actions</span></th>
           </tr></thead><tbody>{filteredPapers.map((paper) => <tr key={paper.id} className={selected.includes(paper.id) ? "is-selected" : undefined}>
             <td className="library-checkbox-cell"><input type="checkbox" checked={selected.includes(paper.id)} onChange={() => toggle(paper.id)} disabled={paper.status !== "ready"} aria-label={`Select ${paper.title}`} /></td>
-            <td><div className="library-paper-heading"><span className="library-paper-icon"><FilePdf size={23} aria-hidden="true" /></span><div><span className="library-paper-title">{paper.title}</span><p className="library-paper-authors">{(paper.authors || []).slice(0, 3).join(", ") || "Authors unavailable"}{(paper.authors || []).length > 3 ? " et al." : ""}</p>{paper.error && <p className="err library-paper-error">{paper.error}</p>}</div></div></td>
+            <td><div className="library-paper-heading"><span className="library-paper-icon"><FilePdf size={23} aria-hidden="true" /></span><div>{onOpenPaper ? <button type="button" className="library-paper-title library-title-button" onClick={() => onOpenPaper(paper.id)}>{paper.title}</button> : <span className="library-paper-title">{paper.title}</span>}<p className="library-paper-authors">{(paper.authors || []).slice(0, 3).join(", ") || "Authors unavailable"}{(paper.authors || []).length > 3 ? " et al." : ""}</p>{paper.error && <p className="err library-paper-error">{paper.status === "failed" ? "Processing failed. " : ""}{paper.error.length > 180 ? `${paper.error.slice(0, 180)}…` : paper.error}</p>}{paper.status === "failed" && <button type="button" className="btn ghost small library-retry" disabled={retrying !== null} onClick={() => { void retry(paper.id); }}><ArrowClockwise size={14} aria-hidden="true" />{retrying === paper.id ? "Retrying…" : "Retry processing"}</button>}</div></div></td>
             <td className="library-year-cell">{paper.year || "N/A"}</td><td><span className={`library-status library-status-${paper.status}`}><span aria-hidden="true" />{statusLabels[paper.status] || paper.status.replace(/_/g, " ")}</span></td>
             <td className="library-action-cell"><button type="button" className="icon-btn library-delete" disabled={deleting !== null} onClick={() => { void deletePaper(paper); }} aria-label={`Delete ${paper.title}`} title={deleting === paper.id ? "Deleting paper" : "Delete paper"}><Trash size={18} aria-hidden="true" /></button></td></tr>)}
             {!filteredPapers.length && <tr><td colSpan={5} className="library-no-results">No papers match “{filter}”.</td></tr>}
           </tbody></table></div>
-          <footer className="library-collection-footer"><span>{filteredPapers.length === papers.length ? `${papers.length} ${papers.length === 1 ? "paper" : "papers"}` : `${filteredPapers.length} of ${papers.length} papers`} · {readyPapers.length} ready</span><div className="library-selection-actions"><button type="button" className="library-text-button" disabled={!readyPapers.length || allReadySelected} onClick={() => setSelected(readyPapers.map((paper) => paper.id))}>Select all ready</button><button type="button" className="library-text-button" disabled={!selected.length} onClick={() => setSelected([])}>Clear selection</button></div></footer>
+          <footer className="library-collection-footer"><span>{filteredPapers.length === papers.length ? `${papers.length} ${papers.length === 1 ? "paper" : "papers"}` : `${filteredPapers.length} of ${papers.length} papers`} · {readyPapers.length} ready</span><div className="library-selection-actions"><button type="button" className="library-text-button" onClick={() => { void exportBibtex(); }}><DownloadSimple size={14} aria-hidden="true" />Export BibTeX</button><button type="button" className="library-text-button" disabled={!readyPapers.length || allReadySelected} onClick={() => setSelected(readyPapers.map((paper) => paper.id))}>Select all ready</button><button type="button" className="library-text-button" disabled={!selected.length} onClick={() => setSelected([])}>Clear selection</button></div></footer>
         </>}
       </section>
     </div>

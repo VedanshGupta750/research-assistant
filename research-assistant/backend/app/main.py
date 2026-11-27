@@ -12,9 +12,12 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from .config import UPLOAD_DIR, settings
-from .db import (Author, Chunk, Paper, PaperAuthor, ResearchGap, GapEvidence, User, get_db, init_db)
+from fastapi.responses import PlainTextResponse
+
+from .db import (Author, Chunk, GapRun, Paper, PaperAuthor, ResearchGap, GapEvidence, User, get_db, init_db)
 from .security import create_token, current_user, hash_password, rate_limit, safe_filename, verify_password
-from .services import agent, comparison, gaps, graph, litreview, paper_search, rag, recommend
+from .services import (agent, comparison, gaps, graph, literature_check, litreview, matrix, paper_search, proposal,
+                       rag, recommend)
 from .services.extraction import get_fields, set_authors
 from .services.ingestion import ingest_paper, reanalyze, rebuild_citations
 from .services.llm import llm
@@ -205,6 +208,63 @@ def list_papers(user: User = Depends(current_user), db: Session = Depends(get_db
     return {"papers": [paper_summary(db, p) for p in ps]}
 
 
+@app.get("/export/bibtex", response_class=PlainTextResponse)
+def export_bibtex(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """BibTeX for every paper in the library, for reference managers and LaTeX."""
+    import re as _re
+    entries, used = [], set()
+    for p in db.query(Paper).filter(Paper.upload_user_id == user.id).order_by(Paper.year, Paper.id):
+        s = paper_summary(db, p)
+        first = (s["authors"][0].split()[-1] if s["authors"] else "anon")
+        word = next((w for w in _re.findall(r"[A-Za-z]{4,}", s["title"] or "")), "paper")
+        key = _re.sub(r"[^A-Za-z0-9]", "", f"{first}{p.year or ''}{word}").lower() or f"paper{p.id}"
+        base, n = key, 1
+        while key in used:
+            n += 1; key = f"{base}{chr(96 + n)}"
+        used.add(key)
+        esc = lambda v: str(v).replace("{", "\\{").replace("}", "\\}")  # noqa: E731
+        fields = {"title": s["title"], "author": " and ".join(s["authors"]), "year": p.year, "journal": p.venue,
+                  "doi": p.doi, "url": p.source_url}
+        body = ",\n".join(f"  {k} = {{{esc(v)}}}" for k, v in fields.items() if v)
+        entries.append(f"@article{{{key},\n{body}\n}}")
+    return "\n\n".join(entries) + "\n"
+
+
+@app.get("/overview")
+def corpus_overview(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return matrix.overview(db, user.id)
+
+
+class MatrixIn(BaseModel):
+    paper_ids: list[int] | None = None
+
+
+@app.post("/research-matrix")
+def research_matrix(body: MatrixIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return matrix.research_matrix(db, user.id, body.paper_ids)
+
+
+@app.post("/papers/{paper_id}/retry")
+def retry_paper(paper_id: int, background: BackgroundTasks, user: User = Depends(current_user),
+                db: Session = Depends(get_db)):
+    """Re-run ingestion for a paper that failed (e.g. a transient parser or database error)."""
+    p = own_paper(db, user, paper_id)
+    if p.status == "processing":
+        raise HTTPException(409, "Paper is already processing")
+    if not p.file_path:
+        raise HTTPException(409, "This paper has no PDF to process (abstract only)")
+    import os
+    if not os.path.exists(p.file_path):
+        raise HTTPException(409, "The original PDF is no longer stored; upload it again")
+    p.status, p.error = "processing", None
+    db.commit()
+    if settings.SYNC_INGEST:
+        ingest_paper(p.id)
+    else:
+        background.add_task(ingest_paper, p.id)
+    return paper_summary(db, p)
+
+
 @app.get("/papers/{paper_id}")
 def get_paper(paper_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = own_paper(db, user, paper_id)
@@ -292,6 +352,48 @@ def research_gaps(body: GapIn, user: User = Depends(rate_limit), db: Session = D
     return gaps.detect_gaps(db, user.id, body.paper_ids, body.topic, body.weights, body.max_gaps)
 
 
+@app.get("/research-gaps/latest")
+def latest_gaps(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The most recent gap run, so results survive page changes."""
+    return {"run": matrix.latest_run(db, user.id)}
+
+
+def _gap_from_runs(db: Session, user: User, gap_id: int):
+    g = db.get(ResearchGap, gap_id)
+    if not g or g.user_id != user.id:
+        raise HTTPException(404, "Gap not found")
+    row = db.query(GapRun).filter_by(run_id=g.run_id, user_id=user.id).first()
+    if not row:
+        raise HTTPException(409, "This gap comes from an older run. Run gap detection again.")
+    run = json.loads(row.payload)
+    gap = next((x for x in run["gaps"] if x.get("id") == gap_id), None)
+    if gap is None:
+        raise HTTPException(404, "Gap not found in its run")
+    return row, run, gap
+
+
+@app.post("/research-gaps/{gap_id}/check-literature")
+def check_gap_literature(gap_id: int, user: User = Depends(rate_limit), db: Session = Depends(get_db)):
+    """Ask OpenAlex whether the wider literature already covers this candidate gap."""
+    row, run, gap = _gap_from_runs(db, user, gap_id)
+    try:
+        result = literature_check.check_gap(gap)
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(502, f"OpenAlex returned status {e.response.status_code}; try again shortly")
+    except httpx.HTTPError:
+        raise HTTPException(502, "OpenAlex could not be reached; check the internet connection and try again")
+    gap["literature_check"] = result
+    row.payload = json.dumps(run, default=str)
+    db.commit()
+    return result
+
+
+@app.post("/research-gaps/{gap_id}/proposal")
+def gap_proposal(gap_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _, run, gap = _gap_from_runs(db, user, gap_id)
+    return proposal.build(db, user.id, gap, run)
+
+
 @app.get("/research-gaps/{gap_id}")
 def get_gap(gap_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     g = db.get(ResearchGap, gap_id)
@@ -334,3 +436,4 @@ class AgentIn(BaseModel):
 @app.post("/agent")
 def run_agent(body: AgentIn, user: User = Depends(rate_limit), db: Session = Depends(get_db)):
     return agent.run(db, user.id, body.request, body.paper_ids)
+

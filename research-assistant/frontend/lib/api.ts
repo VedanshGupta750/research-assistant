@@ -11,6 +11,21 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
+/** Save text as a file in the browser. */
+export function saveText(text: string, filename: string, type = "text/plain") {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const a = document.createElement("a"); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Authenticated GET that returns plain text (exports). */
+export async function apiText(path: string) {
+  const t = token.get();
+  const res = await fetch(`${API}${path}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  return res.text();
+}
+
 export async function api(path: string, opts: { method?: string; body?: any; form?: FormData; signal?: AbortSignal } = {}) {
   const headers: Record<string, string> = {};
   const t = token.get();
